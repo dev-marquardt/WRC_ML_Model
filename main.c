@@ -41,13 +41,13 @@ int main(void) {
     net[2] = createLayer(32, 1);
 
     // Training the network
-    const int numEpochs = 3;
-    const float learningRate = 0.01f;
+    const int numEpochs = 10;
+    const float learningRate = 0.015f;
     trainNetwork(net, numLayers, numEpochs, &trainData, learningRate);
 
     // Fine tuning on modern plays (2023-2025)
-    const int tuneEpochs = 2;
-    const float tuneLearningRate = 0.001f;
+    const int tuneEpochs = 10;
+    const float tuneLearningRate = 0.0015f;
     trainNetwork(net, numLayers, tuneEpochs, &valData, tuneLearningRate);
 
     // Test Model -> Test data loaded and is from 2026 (this curr year)

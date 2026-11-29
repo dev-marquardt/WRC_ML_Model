@@ -12,4 +12,6 @@ add_executable(CFD_ML main.c
         RawDataInput.h
         RawDataInput.c
         mathFunctions.h
-        mathFunctions.c)
+        mathFunctions.c
+        Mode_IO.h
+        Model_IO.c)
