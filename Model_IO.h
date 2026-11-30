@@ -10,6 +10,6 @@
 
 void saveModel(const char *filePath, const Layer *network, int numLayers, const NormilizationFit *normFit);
 
-void loadModel(char *filePath, int *outNumLayers, NormilizationFit *outNormFit, Layer *outNetwork);
+void loadModel(const char *filePath, int *outNumLayers, NormilizationFit *outNormFit, Layer **outNetwork);
 
 #endif //CFD_ML_MODE_IO_H

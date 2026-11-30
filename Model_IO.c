@@ -4,6 +4,7 @@
 
 #include "ModelNFL.h"
 #include "RawDataInput.h"
+#include "Model_IO.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,8 +35,8 @@ void saveModel(const char *filePath, const Layer *network, int numLayers, const 
     fwrite(&saveTargetStdev, sizeof(float), 1, saveFile);
     fwrite(&saveNumDataCol, sizeof(int), 1, saveFile);
     fwrite(&saveNumRows, sizeof(int), 1, saveFile);
-    fwrite(&saveTrainingMean, sizeof(float), saveNumDataCol, saveFile);
-    fwrite(&saveTrainingStdev, sizeof(float), saveNumDataCol, saveFile);
+    fwrite(saveTrainingMean, sizeof(float), saveNumDataCol, saveFile);
+    fwrite(saveTrainingStdev, sizeof(float), saveNumDataCol, saveFile);
 
     // Write Model
     // Write each layers dimensions, weights and biases
@@ -47,19 +48,12 @@ void saveModel(const char *filePath, const Layer *network, int numLayers, const 
         int numNeurons = network[l].numNeurons;
 
         int numWeights = numInputs*numNeurons;
-        float *saveWeights = calloc(numWeights, sizeof(float));
-        float *saveBiases = calloc(numNeurons, sizeof(float));
-        saveWeights = network[l].weights;
-        saveBiases = network[l].biases;
 
         // write info to binary file
         fwrite(&numInputs, sizeof(int), 1, saveFile);
         fwrite(&numNeurons, sizeof(int), 1, saveFile);
-        fwrite(&saveWeights, sizeof(float), numWeights, saveFile);
-        fwrite(&saveBiases, sizeof(float), numNeurons, saveFile);
-
-        free(saveWeights);
-        free(saveBiases);
+        fwrite(network[l].weights, sizeof(float), numWeights, saveFile);
+        fwrite(network[l].biases, sizeof(float), numNeurons, saveFile);
     }
 
     // close file once all saved
@@ -68,7 +62,7 @@ void saveModel(const char *filePath, const Layer *network, int numLayers, const 
 
 
 // load model from .bin file (must match input stream to the write stream set in the save model
-void loadModel(char *filePath, int *outNumLayers, NormilizationFit *outNormFit, Layer *outNetwork) {
+void loadModel(const char *filePath, int *outNumLayers, NormilizationFit *outNormFit, Layer **outNetwork) {
     // load in (open) binary output model file to read as binary
     FILE *readFile = fopen(filePath, "rb");
 
@@ -85,13 +79,46 @@ void loadModel(char *filePath, int *outNumLayers, NormilizationFit *outNormFit, 
     fread(&normFit.targetStdev, sizeof(float), 1, readFile);
     fread(&normFit.numDataCols, sizeof(int), 1, readFile);
     fread(&normFit.numRows, sizeof(int), 1, readFile);
-    fread(&normFit.trainingMean, sizeof(float), normFit.numDataCols, readFile);
-    fread(&normFit.trainingStdev, sizeof(float), normFit.numDataCols, readFile);
+
+    // need to tell how much memory will be saved before reading data from teh bin file
+    int numCols = normFit.numDataCols;
+    normFit.trainingMean = calloc(numCols, sizeof(float));
+    normFit.trainingStdev = calloc(numCols, sizeof(float));
+
+    // saving the binary data into the arr
+    fread(normFit.trainingMean, sizeof(float), normFit.numDataCols, readFile);
+    fread(normFit.trainingStdev, sizeof(float), normFit.numDataCols, readFile);
     *outNormFit = normFit;
 
     // read model weights and bias
     // must be in the same order as wrote.
     // from this will have a loaded model
+    // rebuilding model and adding its weights and bias
     Layer *net = calloc(numLayers, sizeof(Layer));
 
+    for (int l = 0; l < numLayers; l++) {
+        int numInputs = 0;
+        int numNeurons = 0;
+
+        fread(&numInputs, sizeof(int), 1, readFile);
+        fread(&numNeurons, sizeof(int), 1, readFile);
+
+        int numWeights = numInputs*numNeurons;
+
+        // set up vars to hold the read data from the binary file
+        net[l].numInputs = numInputs;
+        net[l].numNeurons = numNeurons;
+        net[l].weights = calloc(numInputs * numNeurons, sizeof(float));
+        net[l].biases = calloc(numNeurons, sizeof(float));
+
+        // sets sizes for furture vars that will be used when the model is run and verified
+        net[l].outputs = calloc(numNeurons, sizeof(float));
+        net[l].deltas = calloc(numNeurons, sizeof(float));
+
+        fread(net[l].weights, sizeof(float), numWeights, readFile);
+        fread(net[l].biases, sizeof(float), numNeurons, readFile);
+    }
+
+    fclose(readFile);
+    *outNetwork = net;
 }

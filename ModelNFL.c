@@ -227,7 +227,7 @@ void trainNetwork(Layer *network, int numLayers, int numEpochs, Dataset *data, c
         // calc MSE for the base training cycle
         double trainMSE = trainErrSqu / (double) (*data).numRows;
 
-        printf("\nEpoch: %d | Train MSE: %.5f\n", epoch, trainMSE);
+        printf("Epoch: %d | Train MSE: %.5f\n", epoch, trainMSE);
     }
 }
 
@@ -275,5 +275,5 @@ void benchmarkNetwork(Layer *network, int numLayers, Dataset *data, Normilizatio
     // get the test accuracy
     double testAcc = ((double)correctTestRuns / (double)(*data).numRows) * 100.0;
 
-    printf("\n2026 Test | MSE: %.5f | Accuracy: %.2f%%\n", testMSE, testAcc);
+    printf("2026 Test | MSE: %.5f | Accuracy: %.2f%%\n", testMSE, testAcc);
 }

@@ -21,6 +21,13 @@ typedef struct {
     float *deltas;
 } Layer;
 
+typedef struct {
+    Layer *network;
+    int numLayers;
+    NormilizationFit normFit;
+    int isLoaded;
+} ModelState;
+
 // Function to create a layer of weights and neurons
 Layer createLayer(int numInputs, int numNeurons);
 
