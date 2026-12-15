@@ -1,102 +1,164 @@
-import polars as pl
+import csv
+import random
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
 
-keepData = [
-    # Dataset filtering
-    "play", "aborted_play", "play_deleted", "special", "qb_kneel", "qb_spike", "season_type",
+# Configuration
+BASE_DIR = Path(__file__).resolve().parent
+GEOMETRY_XLSX = BASE_DIR / "CFD_Geometry.xlsx"
+CFD_DATA_DIR = BASE_DIR / "CFD_Data"
 
-    # Target vars
-    "play_type", "yards_gained", "first_down", "success",
+# Choose target variable: "Pressure Drop [Pa]" or "Max. Velocity [m/s]"
+TARGET_COL = "Pressure Drop [Pa]"
+TARGET_OUTPUT_NAME = "pressure_drop_pa"
 
-    # Pre-snap game state
-    "yardline_100", "down", "ydstogo", "goal_to_go", "qtr",
-    "quarter_seconds_remaining", "half_seconds_remaining", "game_seconds_remaining",
-    "score_differential", "posteam_timeouts_remaining", "defteam_timeouts_remaining",
-
-    # Game context
-    "posteam_type", "div_game", "season", "week",
-
-    # Environment
-    "roof", "surface", "temp", "wind"
+MATERIALS = ["Air", "CO2", "Nitrogen", "Propane"]
+GEOMETRY_COLS = [
+    "Annulus_Sector_Inner_Radius",
+    "Annulus_Sector_Outer_Radius",
+    "Transition_Length",
+    "Connection_Length",
+    "Approach_Angle",
+    "Wall_Thickness",
+    "Transition_Smoothness_1",
+    "Transition_Smoothness_2",
+    "Annulus_Sector_Radii_Angle_Rad",
 ]
 
-dropCols = [
-    "play", "aborted_play", "play_deleted", "special", "qb_kneel", "qb_spike", "down"
-]
-
-targetCols = ["yards_gained", "first_down", "success"]
-
-# Step 1: Load raw CSV and keep only the columns we care about
-clean = pl.scan_csv(
-    "pbp.csv",
-    ignore_errors=True,
-    null_values=["NA", ""],
-    infer_schema_length=10000,
-    schema_overrides={"play_deleted": pl.Float64},
-)
-clean = clean.select(keepData)
-
-# Step 2: Filter out non-plays, special teams, kneels, spikes, and OT
-clean = clean.filter(
-    (pl.col("play") == 1) &
-    (pl.col("aborted_play").fill_null(0) == 0) &
-    (pl.col("play_deleted").fill_null(0) == 0) &
-    (pl.col("season_type").is_in(["REG", "POST"])) &
-    (pl.col("special").fill_null(0) == 0) &
-    (pl.col("qb_kneel").fill_null(0) == 0) &
-    (pl.col("qb_spike").fill_null(0) == 0) &
-    (pl.col("play_type").is_in(["run", "pass"])) &
-    (pl.col("down").is_not_null()) &
-    (pl.col("qtr") <= 4)
+# Header names must not contain commas because RawDataInput.c counts commas on line 1.
+INPUT_HEADERS = (
+    GEOMETRY_COLS
+    + ["flow_outlet_2_velocity_ms", "flow_inlet_1_pressure_pa"]
+    + [f"material_{m}" for m in MATERIALS]
 )
 
-# Step 3: Turn text columns into 1.0 / 0.0
-clean = clean.with_columns(
-    (pl.col("season_type") == "POST").cast(pl.Float32),
-    (pl.col("play_type") == "pass").cast(pl.Float32),
-    (pl.col("posteam_type") == "home").cast(pl.Float32),
-    pl.col("roof").is_in(["dome", "closed"]).fill_null(False).cast(pl.Float32),
-    (pl.col("surface").str.strip_chars() == "grass").fill_null(False).cast(pl.Float32),
-)
+RANDOM_SEED = 42
 
-# Step 4: Fill missing values
-# - goal_to_go: true when yards to endzone == yards to first down
-# - temp/wind: indoor games get 70F / 0 mph; missing outdoor games get 60F / 7 mph
-is_goal_to_go = (pl.col("yardline_100") == pl.col("ydstogo")).cast(pl.Float32)
-is_indoors = pl.col("roof") == 1.0
 
-clean = clean.with_columns(
-    pl.col("goal_to_go").fill_null(is_goal_to_go),
-    pl.when(is_indoors).then(70.0).otherwise(pl.col("temp").fill_null(60.0)).alias("temp"),
-    pl.when(is_indoors).then(0.0).otherwise(pl.col("wind").fill_null(7.0)).alias("wind"),
-)
+def _col_index_from_ref(cell_ref: str) -> int:
+    col_letters = "".join(ch for ch in cell_ref if ch.isalpha())
+    idx = 0
+    for ch in col_letters:
+        idx = idx * 26 + (ord(ch.upper()) - ord("A") + 1)
+    return idx - 1
 
-# Step 5: Split 'down' (1-4) into 4 separate 0/1 columns
-clean = clean.with_columns(
-    (pl.col("down") == 1).cast(pl.Float32).alias("down_1"),
-    (pl.col("down") == 2).cast(pl.Float32).alias("down_2"),
-    (pl.col("down") == 3).cast(pl.Float32).alias("down_3"),
-    (pl.col("down") == 4).cast(pl.Float32).alias("down_4"),
-)
 
-# Step 6: Drop unused filter columns, make everything Float32, and execute
-clean = clean.drop(dropCols)
-clean = clean.select(pl.all().cast(pl.Float32))
-clean = clean.collect()
+def load_geometry_xlsx(xlsx_path: Path) -> dict[int, dict[str, float]]:
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    with zipfile.ZipFile(xlsx_path) as zf:
+        shared_strings: list[str] = []
+        if "xl/sharedStrings.xml" in zf.namelist():
+            ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            for si in ss_root.findall(f"{ns}si"):
+                text = "".join(t.text or "" for t in si.iter(f"{ns}t"))
+                shared_strings.append(text)
 
-# Step 7: Split into matched input and target files (row i in both = same play)
-# Step 7: Split by season into Train (<=2022), Recent/Val (2023-2025), and Test (2026)
-train = clean.filter(pl.col("season") <= 2022)
-val   = clean.filter((pl.col("season") >= 2023) & (pl.col("season") <= 2025))
-test  = clean.filter(pl.col("season") == 2026)
+        sheet_root = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
+        rows_raw: list[dict[int, str]] = []
+        for row_el in sheet_root.iter(f"{ns}row"):
+            row_map: dict[int, str] = {}
+            for cell_el in row_el.iter(f"{ns}c"):
+                ref = cell_el.attrib.get("r", "")
+                cell_type = cell_el.attrib.get("t")
+                val_el = cell_el.find(f"{ns}v")
+                if val_el is None or val_el.text is None:
+                    continue
+                val = val_el.text
+                if cell_type == "s":
+                    val = shared_strings[int(val)]
+                row_map[_col_index_from_ref(ref)] = val
+            if row_map:
+                rows_raw.append(row_map)
 
-# Save Train
-train.drop(targetCols).write_csv("trainInput.csv")
-train.select("success").write_csv("trainTarget.csv")
+    if not rows_raw:
+        raise ValueError(f"No rows found in {xlsx_path}")
 
-# Save 2023-2025 (Validation / Fine-tune)
-val.drop(targetCols).write_csv("valInput.csv")
-val.select("success").write_csv("valTarget.csv")
+    header_row = rows_raw[0]
+    headers = {idx: name.strip() for idx, name in header_row.items()}
 
-# Save 2026 (Test)
-test.drop(targetCols).write_csv("testInput.csv")
-test.select("success").write_csv("testTarget.csv")
+    geometry_by_sample: dict[int, dict[str, float]] = {}
+    for row_map in rows_raw[1:]:
+        record = {headers[idx]: val for idx, val in row_map.items() if idx in headers}
+        if "Sample" not in record:
+            continue
+        sample_id = int(float(record["Sample"]))
+        geometry_by_sample[sample_id] = {
+            col: float(record[col]) for col in GEOMETRY_COLS
+        }
+    return geometry_by_sample
+
+
+def load_cfd_rows(geometry_by_sample: dict[int, dict[str, float]]) -> list[tuple[list[float], float]]:
+    csv_files = sorted(CFD_DATA_DIR.glob("*.csv"))
+    if not csv_files:
+        raise FileNotFoundError(f"No CSV files found in {CFD_DATA_DIR}")
+
+    dataset: list[tuple[list[float], float]] = []
+    for csv_path in csv_files:
+        match = re.search(r"sample(\d+)", csv_path.name, re.IGNORECASE)
+        if not match:
+            raise ValueError(f"Could not parse sample number from {csv_path.name}")
+        sample_id = int(match.group(1))
+        if sample_id not in geometry_by_sample:
+            raise KeyError(f"Sample {sample_id} from {csv_path.name} not found in {GEOMETRY_XLSX.name}")
+
+        geom = geometry_by_sample[sample_id]
+        geom_features = [geom[col] for col in GEOMETRY_COLS]
+
+        with csv_path.open("r", newline="", encoding="utf-8-sig") as fp:
+            reader = csv.DictReader(fp)
+            for row in reader:
+                if row.get("Up to date", "").strip() != "Solved":
+                    continue
+
+                material = row["Material 1"].strip()
+                if material not in MATERIALS:
+                    raise ValueError(f"Unexpected material {material!r} in {csv_path.name}")
+
+                velocity = float(row["Flow Outlet 2, Velocity [m/s]"])
+                pressure = float(row["Flow Inlet 1, Pressure [Pa]"])
+                target = float(row[TARGET_COL])
+
+                mat_one_hot = [1.0 if material == m else 0.0 for m in MATERIALS]
+                features = geom_features + [velocity, pressure] + mat_one_hot
+                dataset.append((features, target))
+
+    return dataset
+
+
+def write_split(
+    input_path: Path,
+    target_path: Path,
+    rows: list[tuple[list[float], float]],
+) -> None:
+    with input_path.open("w", newline="", encoding="utf-8") as f_in:
+        writer = csv.writer(f_in, lineterminator="\n")
+        writer.writerow(INPUT_HEADERS)
+        for features, _ in rows:
+            writer.writerow(features)
+
+    with target_path.open("w", newline="", encoding="utf-8") as f_tgt:
+        writer = csv.writer(f_tgt, lineterminator="\n")
+        writer.writerow([TARGET_OUTPUT_NAME])
+        for _, target in rows:
+            writer.writerow([target])
+
+
+def main() -> None:
+    geometry_by_sample = load_geometry_xlsx(GEOMETRY_XLSX)
+    rows = load_cfd_rows(geometry_by_sample)
+
+    random.Random(RANDOM_SEED).shuffle(rows)
+
+    write_split(BASE_DIR / "trainInput.csv", BASE_DIR / "trainTarget.csv", rows)
+
+    print(
+        f"Cleaned {len(rows)} CFD rows ({len(INPUT_HEADERS)} features -> {TARGET_COL}) "
+        f"into trainInput.csv and trainTarget.csv"
+    )
+
+
+if __name__ == "__main__":
+    main()

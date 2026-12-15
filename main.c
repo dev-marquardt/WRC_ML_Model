@@ -10,8 +10,10 @@ static void unloadModel(ModelState *state);
 static void runTrainModel(ModelState *state);
 static void runBenchmarkModel(ModelState *state);
 static void runSaveModel(ModelState *state);
+static void runPredictModel(ModelState *state);
 
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
 
     // set up interface for the model to be used practically
     //int to hold control loop var -> treat as binary
@@ -24,12 +26,13 @@ int main(void) {
     ModelState neuralNetModel = {0};
 
     while (i != 0) {
-        printf("Options:\n");
+        printf("\n--- Options ---\n");
         printf("1) Load Model\n");
         printf("2) Unload Model\n");
         printf("3) Train Model\n");
         printf("4) Benchmark Model\n");
         printf("5) Save Model\n");
+        printf("6) Predict\n");
         printf("0) Exit\n");
 
         scanf("%d", &usrChoice);
@@ -49,6 +52,9 @@ int main(void) {
         }
         else if (usrChoice == 5) {
             runSaveModel(&neuralNetModel);
+        }
+        else if (usrChoice == 6) {
+            runPredictModel(&neuralNetModel);
         }
         // else if to end the program (exit program)
         else if (usrChoice == 0) {
@@ -76,22 +82,18 @@ static void runTrainModel(ModelState *state) {
     const char *trainInputPath = "../PythonScripts_DataClean/trainInput.csv";
     const char *trainTargetPath = "../PythonScripts_DataClean/trainTarget.csv";
 
-    const char *valInputPath = "../PythonScripts_DataClean/valInput.csv";
-    const char *valTargetPath = "../PythonScripts_DataClean/valTarget.csv";
-
+    printf("\n--- Training ---\n");
     printf("Loading Dataset\n");
     // set up datasets for injection into model
     Dataset trainData = loadData(trainInputPath, trainTargetPath);
-    Dataset valData = loadData(valInputPath, valTargetPath);
+    Dataset emptyValData = {0};
 
     // normolize the datasets
-    NormilizationFit normFit = normalizeFit(&trainData, &valData);
+    NormilizationFit normFit = normalizeFit(&trainData, &emptyValData);
     applyNormalization(&trainData, &normFit);
-    applyNormalization(&valData, &normFit);
 
     // Validate that the data was imported correctly -> problem with data breaks the model
     printf("Training Data: Rows: %d | Cols: %d\n",trainData.numRows, trainData.numCols);
-    printf("Validation Data: Rows: %d | Cols: %d\n",valData.numRows, valData.numCols);
 
     // Building the Neural network
     // network arr (Layer arr) is the model itself
@@ -102,14 +104,9 @@ static void runTrainModel(ModelState *state) {
     net[2] = createLayer(32, 1);
 
     // Training the network
-    const int numEpochs = 10;
+    const int numEpochs = 500;
     const float learningRate = 0.015f;
     trainNetwork(net, numLayers, numEpochs, &trainData, learningRate);
-
-    // Fine tuning on modern plays (2023-2025)
-    const int tuneEpochs = 10;
-    const float tuneLearningRate = 0.0015f;
-    trainNetwork(net, numLayers, tuneEpochs, &valData, tuneLearningRate);
 
     // Update the ModelState struct which is used in the user program -> does not effect the model
     (*state).numLayers = numLayers;
@@ -119,7 +116,6 @@ static void runTrainModel(ModelState *state) {
 
     // clean the dataset vars from memory (prevents data leaks later on)
     freeDataset(&trainData);
-    freeDataset(&valData);
 }
 
 static void runLoadModel(ModelState *state) {
@@ -169,8 +165,8 @@ static void runBenchmarkModel(ModelState *state) {
     }
 
     // set up the test data to be used
-    const char *testInputPath = "../PythonScripts_DataClean/testInput.csv";
-    const char *testTargetPath = "../PythonScripts_DataClean/testTarget.csv";
+    const char *testInputPath = "../PythonScripts_DataClean/trainInput.csv";
+    const char *testTargetPath = "../PythonScripts_DataClean/trainTarget.csv";
 
     Dataset testData = loadData(testInputPath, testTargetPath);
 
@@ -178,6 +174,7 @@ static void runBenchmarkModel(ModelState *state) {
     applyNormalization(&testData, &(*state).normFit);
 
     // show how much data rows are to be tested
+    printf("\n--- Benchmark ---\n");
     printf("Test Data: Rows: %d | Cols: %d\n",testData.numRows, testData.numCols);
 
     // Test Model -> Test data loaded and is from 2026 (this curr year)
@@ -185,4 +182,30 @@ static void runBenchmarkModel(ModelState *state) {
 
     // clean up test data from memory
     freeDataset(&testData);
+}
+
+static void runPredictModel(ModelState *state) {
+    if ((*state).isLoaded != 1) {
+        printf("No Model Loaded, Please load or train a model to run prediction\n");
+        return;
+    }
+
+    int numCols = (*state).normFit.numDataCols;
+    float *inputs = calloc(numCols, sizeof(float));
+
+    printf("\n--- Prediction ---\n");
+    printf("Enter %d input values:\n", numCols);
+    for (int j = 0; j < numCols; j++) {
+        scanf("%f", &inputs[j]);
+        if ((*state).normFit.trainingStdev[j] != 0.0f) {
+            inputs[j] = (inputs[j] - (*state).normFit.trainingMean[j]) / (*state).normFit.trainingStdev[j];
+        }
+    }
+
+    float normPred = Predict((*state).network, (*state).numLayers, inputs);
+    float pred = unNormalize(normPred, (*state).normFit.targetMean, (*state).normFit.targetStdev);
+
+    printf("Predicted Output: %.4f\n", pred);
+
+    free(inputs);
 }
