@@ -11,7 +11,7 @@ A lightweight neural network written in C for training, benchmarking, saving/loa
 - `RawDataInput.c` / `RawDataInput.h` — CSV dataset loading and normalization utilities.
 - `Model_IO.c` / `Model_IO.h` — Binary model serialization (save/load).
 - `mathFunctions.c` / `mathFunctions.h` — Core math helpers.
-- `PythonScripts_DataClean/` — Data cleaning script (`CleanData.py`) and generated training CSVs (`trainInput.csv`, `trainTarget.csv`).
+- `PythonScripts_DataClean/` — Data cleaning script (`CleanData.py`) and generated training CSVs (`trainInput.csv`, `trainTarget.csv`). The geometry data (`CFD_Geometry.xlsx`) is exported from the Fusion 360 parametric model.
 - `gui.py` — Optional Python GUI wrapper.
 - `CMakeLists.txt` — CMake build configuration (C11).
 
