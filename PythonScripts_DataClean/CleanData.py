@@ -13,7 +13,13 @@ cfdDataDir = baseDir / "CFD_Data"
 targetCol = "Pressure Drop [Pa]"
 targetOutputName = "pressure_drop_pa"
 
-materials = ["Air", "CO2", "Nitrogen", "Propane"]
+# Material properties: [Density (kg/m^3), Viscosity (Pa*s)]
+materials = {
+    "Air": [1.16, 1.832e-5],
+    "CO2": [1.8393, 1.4675e-5],
+    "Nitrogen": [1.1648, 1.7573e-5],
+    "Propane": [1.865, 7.9877e-6],
+}
 geometryCols = [
     "Annulus_Sector_Inner_Radius",
     "Annulus_Sector_Outer_Radius",
@@ -30,7 +36,7 @@ geometryCols = [
 inputHeaders = (
     geometryCols
     + ["flow_outlet_2_velocity_ms", "flow_inlet_1_pressure_pa"]
-    + [f"material_{m}" for m in materials]
+    + ["material_density_kg_m3", "material_viscosity_pa_s"]
 )
 
 randomSeed = 42
@@ -93,7 +99,7 @@ for csvPath in csvFiles:
             if row.get("Up to date", "").strip() != "Solved":
                 continue
 
-            # Step 3: One-hot encode material and build feature/target rows
+            # Step 3: Map material to density/viscosity and build feature/target rows
             material = row["Material 1"].strip()
             if material not in materials:
                 raise ValueError(f"Unexpected material {material!r} in {csvPath.name}")
@@ -102,8 +108,8 @@ for csvPath in csvFiles:
             pressure = float(row["Flow Inlet 1, Pressure [Pa]"])
             target = float(row[targetCol])
 
-            matOneHot = [1.0 if material == m else 0.0 for m in materials]
-            features = geomFeatures + [velocity, pressure] + matOneHot
+            matParams = materials[material]
+            features = geomFeatures + [velocity, pressure] + matParams
             dataset.append((features, target))
 
 # Step 4: Shuffle rows

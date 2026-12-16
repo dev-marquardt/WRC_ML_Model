@@ -25,7 +25,13 @@ FEATURE_FIELDS = [
     ("Outlet 2 Velocity [m/s] (0.1 - 30)", "15.0"),
     ("Inlet 1 Pressure [Pa] (101300 - 304000)", "200000.0"),
 ]
-MATERIALS = ["Air", "CO2", "Nitrogen", "Propane"]
+MATERIAL_PARAMS = {
+    "Air": ["1.16", "1.832e-5"],
+    "CO2": ["1.8393", "1.4675e-5"],
+    "Nitrogen": ["1.1648", "1.7573e-5"],
+    "Propane": ["1.865", "7.9877e-6"],
+}
+MATERIALS = list(MATERIAL_PARAMS.keys())
 
 MENU_LINES = {
     "--- Options ---",
@@ -37,7 +43,6 @@ MENU_LINES = {
     "5) Save Model",
     "6) Predict",
     "0) Exit",
-    "Enter 15 input values:",
 }
 
 
@@ -198,9 +203,9 @@ class WaveRotorGUI:
     def _run_predict(self) -> None:
         values = [e.get().strip() or "0.0" for e in self.entries]
         mat = self.material_var.get()
-        one_hot = ["1.0" if m == mat else "0.0" for m in MATERIALS]
+        mat_params = MATERIAL_PARAMS[mat]
         self._send("6")
-        self._send(" ".join(values + one_hot))
+        self._send(" ".join(values + mat_params))
 
     def _read_output(self) -> None:
         if not self.proc.stdout:
@@ -216,7 +221,7 @@ class WaveRotorGUI:
                 if self.log_text.get("1.0", "end-1c").strip():
                     self.log_text.insert("end", "\n")
                 continue
-            if stripped in MENU_LINES:
+            if stripped in MENU_LINES or (stripped.startswith("Enter ") and stripped.endswith(" input values:")):
                 continue
             if stripped.startswith("Predicted Output:"):
                 self.pred_result_var.set(stripped)
