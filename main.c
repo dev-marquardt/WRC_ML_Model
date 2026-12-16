@@ -100,8 +100,8 @@ static void runTrainModel(ModelState *state) {
     const int numLayers = 3;
     Layer *net = calloc(numLayers, sizeof(Layer));
     net[0] = createLayer(trainData.numCols, 64);
-    net[1] = createLayer(64, 32);
-    net[2] = createLayer(32, 1);
+    net[1] = createLayer(64, 16);
+    net[2] = createLayer(16, 1);
 
     // Training the network
     const int numEpochs = 500;
