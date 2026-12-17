@@ -4,11 +4,11 @@ project(CFD_ML C)
 set(CMAKE_C_STANDARD 11)
 
 add_executable(CFD_ML main.c
-        ModelNFL.h
-        ModelNFL.c
-        ModelNFL.c
-        ModelNFL.c
-        ModelNFL.c
+        Model.h
+        Model.c
+        Model.c
+        Model.c
+        Model.c
         RawDataInput.h
         RawDataInput.c
         mathFunctions.h

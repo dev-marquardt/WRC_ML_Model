@@ -2,7 +2,7 @@
 // Created by ayden on 11/29/2026.
 //
 
-#include "ModelNFL.h"
+#include "Model.h"
 #include "RawDataInput.h"
 #include "Model_IO.h"
 

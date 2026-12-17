@@ -41,7 +41,7 @@ inputHeaders = (
 
 randomSeed = 42
 
-# Step 1: Load geometry table from CFD_Geometry.xlsx
+# Step 1: Load Train and Test geometry tables from CFD_Geometry.xlsx
 ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 with zipfile.ZipFile(geometryFile) as zf:
     sharedStrings = []
@@ -50,48 +50,60 @@ with zipfile.ZipFile(geometryFile) as zf:
         for si in ssRoot.findall(f"{ns}si"):
             sharedStrings.append("".join(t.text or "" for t in si.iter(f"{ns}t")))
 
-    sheetRoot = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
-    rawRows = []
-    for rowEl in sheetRoot.iter(f"{ns}row"):
-        rowMap = {}
-        for cellEl in rowEl.iter(f"{ns}c"):
-            ref = cellEl.attrib.get("r", "")
-            valEl = cellEl.find(f"{ns}v")
-            if valEl is None or valEl.text is None:
+    def readSheet(sheetPath, idCol):
+        sheetRoot = ET.fromstring(zf.read(sheetPath))
+        rawRows = []
+        for rowEl in sheetRoot.iter(f"{ns}row"):
+            rowMap = {}
+            for cellEl in rowEl.iter(f"{ns}c"):
+                ref = cellEl.attrib.get("r", "")
+                valEl = cellEl.find(f"{ns}v")
+                if valEl is None or valEl.text is None:
+                    continue
+
+                colIdx = 0
+                for ch in ref:
+                    if ch.isalpha():
+                        colIdx = colIdx * 26 + (ord(ch.upper()) - ord("A") + 1)
+
+                val = valEl.text
+                if cellEl.attrib.get("t") == "s":
+                    val = sharedStrings[int(val)]
+                rowMap[colIdx - 1] = val
+            if rowMap:
+                rawRows.append(rowMap)
+
+        headers = {idx: name.strip() for idx, name in rawRows[0].items()}
+        geomMap = {}
+        for rowMap in rawRows[1:]:
+            record = {headers[idx]: val for idx, val in rowMap.items() if idx in headers}
+            if idCol not in record:
                 continue
+            geomId = int(float(record[idCol]))
+            geomMap[geomId] = {col: float(record[col]) for col in geometryCols}
+        return geomMap
 
-            colIdx = 0
-            for ch in ref:
-                if ch.isalpha():
-                    colIdx = colIdx * 26 + (ord(ch.upper()) - ord("A") + 1)
-
-            val = valEl.text
-            if cellEl.attrib.get("t") == "s":
-                val = sharedStrings[int(val)]
-            rowMap[colIdx - 1] = val
-        if rowMap:
-            rawRows.append(rowMap)
-
-headers = {idx: name.strip() for idx, name in rawRows[0].items()}
-geometryBySample = {}
-for rowMap in rawRows[1:]:
-    record = {headers[idx]: val for idx, val in rowMap.items() if idx in headers}
-    if "Sample" not in record:
-        continue
-    sampleId = int(float(record["Sample"]))
-    geometryBySample[sampleId] = {col: float(record[col]) for col in geometryCols}
+    trainGeom = readSheet("xl/worksheets/sheet1.xml", "Sample")
+    testGeom = readSheet("xl/worksheets/sheet2.xml", "test")
 
 # Step 2: Load and filter solved CFD runs from CFD_Data/*.csv
 csvFiles = sorted(cfdDataDir.glob("*.csv"))
-dataset = []
+trainDataset = []
+testDataset = []
 
 for csvPath in csvFiles:
-    match = re.search(r"sample(\d+)", csvPath.name, re.IGNORECASE)
-    if not match:
-        raise ValueError(f"Could not parse sample number from {csvPath.name}")
+    sampleMatch = re.search(r"sample(\d+)", csvPath.name, re.IGNORECASE)
+    testMatch = re.search(r"test(\d+)", csvPath.name, re.IGNORECASE)
 
-    sampleId = int(match.group(1))
-    geom = geometryBySample[sampleId]
+    if sampleMatch:
+        geom = trainGeom[int(sampleMatch.group(1))]
+        targetList = trainDataset
+    elif testMatch:
+        geom = testGeom[int(testMatch.group(1))]
+        targetList = testDataset
+    else:
+        raise ValueError(f"Could not parse sample or test number from {csvPath.name}")
+
     geomFeatures = [geom[col] for col in geometryCols]
 
     with csvPath.open("r", newline="", encoding="utf-8-sig") as fp:
@@ -110,25 +122,27 @@ for csvPath in csvFiles:
 
             matParams = materials[material]
             features = geomFeatures + [velocity, pressure] + matParams
-            dataset.append((features, target))
+            targetList.append((features, target))
 
 # Step 4: Shuffle rows
-random.Random(randomSeed).shuffle(dataset)
+random.Random(randomSeed).shuffle(trainDataset)
+random.Random(randomSeed).shuffle(testDataset)
 
-# Step 5: Write trainInput.csv and trainTarget.csv
-with (baseDir / "trainInput.csv").open("w", newline="", encoding="utf-8") as fIn:
-    writer = csv.writer(fIn, lineterminator="\n")
-    writer.writerow(inputHeaders)
-    for features, _ in dataset:
-        writer.writerow(features)
+# Step 5: Write train and test CSVs
+for prefix, rows in [("train", trainDataset), ("test", testDataset)]:
+    with (baseDir / f"{prefix}Input.csv").open("w", newline="", encoding="utf-8") as fIn:
+        writer = csv.writer(fIn, lineterminator="\n")
+        writer.writerow(inputHeaders)
+        for features, _ in rows:
+            writer.writerow(features)
 
-with (baseDir / "trainTarget.csv").open("w", newline="", encoding="utf-8") as fTgt:
-    writer = csv.writer(fTgt, lineterminator="\n")
-    writer.writerow([targetOutputName])
-    for _, target in dataset:
-        writer.writerow([target])
+    with (baseDir / f"{prefix}Target.csv").open("w", newline="", encoding="utf-8") as fTgt:
+        writer = csv.writer(fTgt, lineterminator="\n")
+        writer.writerow([targetOutputName])
+        for _, target in rows:
+            writer.writerow([target])
 
 print(
-    f"Cleaned {len(dataset)} CFD rows ({len(inputHeaders)} features -> {targetCol}) "
-    f"into trainInput.csv and trainTarget.csv"
+    f"Cleaned {len(trainDataset)} train rows and {len(testDataset)} test rows "
+    f"({len(inputHeaders)} features -> {targetCol})"
 )

@@ -1,4 +1,4 @@
-#include "ModelNFL.h"
+#include "Model.h"
 #include "RawDataInput.h"
 #include "Model_IO.h"
 
@@ -99,13 +99,13 @@ static void runTrainModel(ModelState *state) {
     // network arr (Layer arr) is the model itself
     const int numLayers = 3;
     Layer *net = calloc(numLayers, sizeof(Layer));
-    net[0] = createLayer(trainData.numCols, 64);
-    net[1] = createLayer(64, 16);
-    net[2] = createLayer(16, 1);
+    net[0] = createLayer(trainData.numCols, 10);
+    net[1] = createLayer(10, 6);
+    net[2] = createLayer(6, 1);
 
     // Training the network
-    const int numEpochs = 500;
-    const float learningRate = 0.015f;
+    const int numEpochs = 400;
+    const float learningRate = 0.01f;
     trainNetwork(net, numLayers, numEpochs, &trainData, learningRate);
 
     // Update the ModelState struct which is used in the user program -> does not effect the model
@@ -165,8 +165,8 @@ static void runBenchmarkModel(ModelState *state) {
     }
 
     // set up the test data to be used
-    const char *testInputPath = "../PythonScripts_DataClean/trainInput.csv";
-    const char *testTargetPath = "../PythonScripts_DataClean/trainTarget.csv";
+    const char *testInputPath = "../PythonScripts_DataClean/testInput.csv";
+    const char *testTargetPath = "../PythonScripts_DataClean/testTarget.csv";
 
     Dataset testData = loadData(testInputPath, testTargetPath);
 

@@ -3,7 +3,7 @@
 //
 
 // include header file
-#include "ModelNFL.h"
+#include "Model.h"
 
 // c libs
 #include <stdlib.h>
@@ -205,16 +205,32 @@ void trainModel(Layer *network, int numLayers, const float *rawInputs, float tar
 // This will impliment ideas from the training layer but apply it
 // to the network to get a trained model (this is for modularation)
 void trainNetwork(Layer *network, int numLayers, int numEpochs, Dataset *data, const float learningRate) {
+    // Shuffling row order each epoch is needed so SGD does not see samples in the
+    // exact same sequence every pass, reducing order bias and improving generalization.
+    int *indices = malloc((*data).numRows * sizeof(int));
+    for (int r = 0; r < (*data).numRows; r++) {
+        indices[r] = r;
+    }
+
     // loop to control the epoch loop -> 3 epochs = 3 training loops
     for (int epoch = 0; epoch < numEpochs; epoch++) {
+        // Fisher-Yates shuffle for this epoch
+        for (int r = (*data).numRows - 1; r > 0; r--) {
+            int swapIdx = rand() % (r + 1);
+            int tmp = indices[r];
+            indices[r] = indices[swapIdx];
+            indices[swapIdx] = tmp;
+        }
+
         // Variable to hold the Error Squared
         // used to track error throughout model and training usage
         double trainErrSqu = 0.0;
 
         // train model on data
         for (int r = 0; r < (*data).numRows; r++) {
-            const float *playInputs = &(*data).rawPBPData[r * (*data).numCols];
-            const float target = (*data).rawTargetData[r];
+            int row = indices[r];
+            const float *playInputs = &(*data).rawPBPData[row * (*data).numCols];
+            const float target = (*data).rawTargetData[row];
 
             // function to train the model
             trainModel(network, numLayers, playInputs, target, learningRate);
@@ -229,6 +245,8 @@ void trainNetwork(Layer *network, int numLayers, int numEpochs, Dataset *data, c
 
         printf("Epoch: %d | Train MSE: %.5f\n", epoch, trainMSE);
     }
+
+    free(indices);
 }
 
 void benchmarkNetwork(Layer *network, int numLayers, Dataset *data, NormilizationFit *normFit) {

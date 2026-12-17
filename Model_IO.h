@@ -5,7 +5,7 @@
 #ifndef CFD_ML_MODE_IO_H
 #define CFD_ML_MODE_IO_H
 
-#include "ModelNFL.h"
+#include "Model.h"
 #include "RawDataInput.h"
 
 void saveModel(const char *filePath, const Layer *network, int numLayers, const NormilizationFit *normFit);
